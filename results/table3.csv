@@ -1,0 +1,5 @@
+outcome,model,equal_county,population_weighted
+case_rate,Boosted_SAR,60.88,-49.06
+case_rate,Boosted_SEM,51.34,-64.40
+death_rate,Boosted_SAR,0.51,-12.17
+death_rate,Boosted_SEM,-0.45,-12.48

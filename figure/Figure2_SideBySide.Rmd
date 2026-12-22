@@ -1,0 +1,186 @@
+```{r figure-02, echo=FALSE, message=FALSE, out.width="100%", fig.align="center", cache=FALSE}
+# Replace the existing figure-02 chunk with this entire chunk.
+library(ggplot2)
+library(sf)
+library(grid)
+
+roots2 <- c(getwd(),
+  "C:/Users/baoy/OneDrive - University of Wisconsin-Stout/Desktop/project123/covid/paper 3 death rate",
+  "C:/Users/Yida/Desktop/project123/covid/paper 3 death rate")
+paths2 <- unlist(lapply(c("suite","compare","nested"), function(mode)
+  file.path(roots2, "spatial_three_config_results", "k6_s18122026", mode, "results.rds")))
+results_path <- paths2[file.exists(paths2)][1]
+if (is.na(results_path)) {
+  if (interactive()) results_path <- file.choose() else
+    stop("Set results_path to the three-configuration results.rds before knitting.")
+}
+project_dir <- if (basename(dirname(dirname(dirname(results_path)))) == "spatial_three_config_results") {
+  dirname(dirname(dirname(dirname(results_path))))
+} else dirname(results_path)
+output_dir <- file.path(project_dir, "manuscript_figures")
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+if (!file.exists(results_path)) stop("Check results_path: ", results_path)
+message("Figure 2 data: ", results_path)
+res <- readRDS(results_path)
+stopifnot(all(c("sample","folds","configuration_manifest") %in% names(res)))
+s2 <- res$sample
+f2 <- res$folds
+s2$id <- sprintf("%05d", as.integer(s2$county_fips))
+f2$id <- sprintf("%05d", as.integer(f2$FIPS))
+stopifnot(nrow(s2)==3106, !anyDuplicated(s2$id), !anyDuplicated(f2$id),
+          setequal(s2$id, f2$id), all(is.finite(s2$case_rate)),
+          all(is.finite(s2$death_rate)))
+f2 <- f2[match(s2$id, f2$id), ]
+for (nm in c("County", "State", "Block")) {
+  stopifnot(setequal(as.character(f2[[nm]]), as.character(1:5)))
+  s2[[nm]] <- factor(f2[[nm]], levels = 1:5)
+}
+
+read_boundary2 <- function(type) {
+  folder <- file.path(output_dir, "Census2020_5m")
+  dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+  stem <- paste0("cb_2020_us_", type, "_5m")
+  shp <- file.path(folder, paste0(stem, ".shp"))
+  if (!file.exists(shp)) {
+    url <- paste0("https://www2.census.gov/geo/tiger/GENZ2020/shp/",stem,".zip")
+    z <- tempfile(fileext = ".zip")
+    download.file(url, z, mode = "wb", quiet = TRUE)
+    unzip(z, exdir = folder)
+    unlink(z)
+  }
+  g <- st_read(shp, quiet = TRUE)
+  keep <- c(unique(substr(s2$id, 1, 2)), "11")
+  st_transform(g[g$STATEFP %in% keep, "GEOID", drop = FALSE], 5070)
+}
+map2 <- read_boundary2("county")
+state_geo <- read_boundary2("state")
+stopifnot(!anyDuplicated(map2$GEOID), all(s2$id %in% map2$GEOID))
+m2 <- match(map2$GEOID, s2$id)
+for (nm in c("case_rate", "death_rate", "County", "State", "Block"))
+  map2[[nm]] <- s2[[nm]][m2]
+stopifnot(sum(!is.na(m2)) == nrow(s2))
+stopifnot(setequal(map2$GEOID[is.na(m2)], c("11001","51678")))
+
+ink2 <- "#18212A"
+gray2 <- "#C5C8CD"
+rate_cols2 <- viridisLite::viridis(256)
+fold_cols2 <- c("1"="#0072B2", "2"="#E69F00", "3"="#009E73",
+                "4"="#CC79A7", "5"="#56B4E9")
+bb2 <- st_bbox(map2)
+x2 <- unname(bb2[c("xmin","xmax")])
+y2 <- unname(bb2[c("ymin","ymax")])
+case_ticks2 <- c(0, 1000, 2500, 5000, 10000, 15000)
+death_ticks2 <- c(0, 25, 100, 250, 500)
+rate_map2 <- function(field, ticks) {
+  v <- map2[[field]]
+  stopifnot(min(v, na.rm=TRUE) >= 0, max(v, na.rm=TRUE) <= max(ticks))
+  ggplot(map2) +
+    geom_sf(aes(fill = .data[[field]], colour = after_scale(fill)), linewidth=.055) +
+    scale_fill_gradientn(colours = rate_cols2, trans = "sqrt",
+                         limits = range(ticks), na.value = gray2, guide = "none") +
+    coord_sf(crs = st_crs(5070), datum = st_crs(4326),
+             xlim = x2, ylim = y2, expand = FALSE) +
+    scale_x_continuous(breaks = seq(-120, -70, 10)) +
+    scale_y_continuous(breaks = seq(25, 45, 5)) +
+    theme_minimal(base_family = "sans", base_size = 9) +
+    theme(axis.title = element_blank(),
+          axis.text = element_text(size=8.4, colour="#505961"),
+          panel.grid.major = element_line(colour="#E1E5E9", linewidth=.26),
+          panel.grid.minor = element_blank(),
+          plot.margin = margin(2, 4, 2, 3))
+}
+fold_map2 <- function(field) {
+  ggplot(map2) +
+    geom_sf(aes(fill = .data[[field]], colour = after_scale(fill)), linewidth=.055) +
+    geom_sf(data = state_geo, fill = NA, colour = "#364558", linewidth = .12) +
+    scale_fill_manual(values = fold_cols2, na.value = gray2, guide = "none") +
+    coord_sf(crs = st_crs(5070), datum = NA, xlim=x2, ylim=y2, expand=FALSE) +
+    theme_void() + theme(plot.margin = margin(0,0,0,0))
+}
+p2A <- rate_map2("case_rate", case_ticks2)
+p2B <- rate_map2("death_rate", death_ticks2)
+p2C <- fold_map2("County")
+p2D <- fold_map2("State")
+p2E <- fold_map2("Block")
+
+# Layout in PDF points, measured from the top left. A/B above C/D/E.
+W2 <- 684/72
+H2 <- 456/72
+draw2 <- function() {
+  grid.newpage()
+  pushViewport(viewport(width=unit(W2,"in"), height=unit(H2,"in"),
+                        gp=gpar(fontfamily="sans")))
+  u <- function(x) unit(x,"bigpts")
+  top <- function(y) unit(1,"npc") - u(y)
+  txt <- function(x,y,label,pt=10,bold=FALSE,just="left",col=ink2) {
+    grid.text(label, x=u(x), y=top(y), just=c(just,"centre"),
+              gp=gpar(fontsize=pt, col=col, fontfamily="sans",
+                      fontface=if(bold) "bold" else "plain"))
+  }
+  put <- function(p,x,y,w,h) {
+    pushViewport(viewport(x=u(x),y=top(y),width=u(w),height=u(h),
+                          just=c("left","top")))
+    grid.draw(ggplotGrob(p))
+    popViewport()
+  }
+  key <- function(left,ticks) {
+    x <- left + 22
+    w <- 278
+    # Low values on the left. Positions follow the map's square-root scale.
+    grid.raster(as.raster(matrix(rate_cols2,nrow=1)),
+                x=u(x),y=top(231),width=u(w),height=u(8),
+                just=c("left","top"),interpolate=TRUE)
+    for (v in ticks) {
+      xx <- x + w*sqrt(v/max(ticks))
+      grid.lines(x=u(c(xx,xx)),y=top(c(239,242.5)),
+                 gp=gpar(col=ink2,lwd=.7))
+      txt(xx,251,format(v,big.mark=",",scientific=FALSE,trim=TRUE),
+          pt=9.4,just="centre")
+    }
+  }
+  main_maps <- list(p2A,p2B)
+  titles <- c("Reported cases per 100,000","Reported deaths per 100,000")
+  ticks <- list(case_ticks2,death_ticks2)
+  for(i in 1:2) {
+    left <- c(9,353)[i]
+    txt(left,13,LETTERS[i],14,TRUE)
+    txt(left+21,13,titles[i],12.5,TRUE)
+    put(main_maps[[i]],left,25,322,198)
+    key(left,ticks[[i]])
+  }
+  panels <- list(p2C,p2D,p2E)
+  titles <- c("Random county","State holdout","Spatial block")
+  for(i in 1:3) {
+    left <- 9+(i-1)*228
+    txt(left,279,LETTERS[i+2],13,TRUE)
+    txt(left+21,279,titles[i],11.8,TRUE)
+    put(panels[[i]],left,292,210,132)
+  }
+  txt(132,441,"Held-out fold",10.5)
+  for(i in 1:6) {
+    x <- 218+(i-1)*51
+    grid.rect(x=u(x),y=top(441),width=u(15),height=u(10),
+              gp=gpar(fill=c(fold_cols2,gray2)[i],col=NA))
+    txt(x+12,441,c(as.character(1:5),"Not analyzed")[i],10.5)
+  }
+  popViewport()
+}
+export2 <- function(device, filename, ...) {
+  device(filename, width=W2, height=H2, ...)
+  on.exit(dev.off(), add=TRUE)
+  draw2()
+  invisible(filename)
+}
+base2 <- file.path(output_dir,"Figure2_County_CV_SideBySide")
+preview2 <- paste0(base2,".png")
+export2(png,preview2,units="in",res=200,bg="white")
+export2(pdf,paste0(base2,".pdf"),useDingbats=FALSE,bg="white")
+export2(tiff,paste0(base2,".tiff"),units="in",res=600,
+        compression="lzw",bg="white")
+if(interactive() && !isTRUE(getOption("knitr.in.progress"))) {
+  if(.Platform$OS.type=="windows") shell.exec(normalizePath(preview2)) else
+    browseURL(paste0("file://",normalizePath(preview2)))
+} else {
+  knitr::include_graphics(preview2)
+}
+```

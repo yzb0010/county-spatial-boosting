@@ -1,0 +1,218 @@
+```{r figure-03, echo=FALSE, message=FALSE, error=FALSE, out.width="100%", fig.align="center", fig.width=7.1, fig.height=3.42, dpi=180, fig.cap="", cache=FALSE}
+# Figure 3. Paste this one chunk after Figure 2. No model fitting.
+library(grid)
+# Reuse the file selected for Figure 2. Set file3 manually if desired.
+file3 <- get0("results_path", ifnotfound = NA_character_)
+if (!isTRUE(file.exists(file3))) {
+  roots3 <- c(getwd(),
+    "C:/Users/baoy/OneDrive - University of Wisconsin-Stout/Desktop/project123/covid/paper 3 death rate",
+    "C:/Users/Yida/Desktop/project123/covid/paper 3 death rate")
+  candidates3 <- unlist(lapply(c("suite","compare","nested"), function(mode)
+    file.path(roots3,"spatial_three_config_results","k6_s18122026",mode,"results.rds")))
+  file3 <- candidates3[file.exists(candidates3)][1]
+}
+if (!isTRUE(file.exists(file3))) {
+  if (interactive()) file3 <- file.choose() else stop("Set file3 to the combined results.rds")
+}
+root3 <- if (basename(dirname(dirname(dirname(file3))))=="spatial_three_config_results")
+  dirname(dirname(dirname(dirname(file3)))) else dirname(file3)
+dir3 <- file.path(root3, "manuscript_figures")
+dir.create(dir3, recursive=TRUE, showWarnings=FALSE)
+main3 <- file.path(dir3,"Figure3_Boosting_Gains_AB.pdf")
+supp3 <- file.path(dir3,"TableS4_Boosting_Contrasts.pdf")
+r3 <- readRDS(file3)
+stopifnot(all(c("paired","predictions","performance") %in% names(r3)))
+
+# Row definitions. Positive means lower MAE with boosting (A/B),
+# or greater MAE reduction in the spatial model than in OLS-to-GB (C/D).
+designs3 <- c("County","State","Block")
+configs3 <- c("A_case","B_death")
+comparisons3 <- c("OLS_minus_GB","SAR_minus_BSAR","SEM_minus_BSEM",
+                  "SAR_gain_classical_minus_boost","SEM_gain_classical_minus_boost")
+extract3 <- function(cfg, cv) {
+  z <- subset(r3$paired, configuration==cfg & design==cv & scenario=="baseline" &
+                comparison %in% comparisons3)
+  stopifnot(nrow(z)==5, setequal(z$comparison,comparisons3))
+  z <- z[match(comparisons3,z$comparison),]
+  # Stored contrasts are global minus spatial. Reverse BOTH interval bounds.
+  flip <- 4:5
+  lo <- z$lower
+  z$gain[flip]  <- -z$gain[flip]
+  z$lower[flip] <- -z$upper[flip]
+  z$upper[flip] <- -lo[flip]
+  # Independently check every point against held-out predictions.
+  q <- subset(r3$predictions, configuration==cfg & design==cv & scenario=="baseline")
+  stopifnot(nrow(q)==3106L,!anyDuplicated(q$FIPS),length(unique(q$state))==48)
+  loss <- function(model) abs(q$observed-q[[model]])
+  g <- loss("OLS")-loss("GB")
+  a <- loss("SAR")-loss("Boosted_SAR")
+  b <- loss("SEM")-loss("Boosted_SEM")
+  errors <- cbind(g,a,b,a-g,b-g)
+  observed <- colMeans(errors)
+  # Check the paired percentile CIs, resampling 48 states jointly for every model.
+  # Uses the seed and settings of the original three-configuration analysis.
+  totals <- rowsum(cbind(count=1, errors), q$state)
+  draws <- withr::with_seed(18122026L+555L,
+    t(rmultinom(1999L,48L,rep(1/48,48))) %*% totals)
+  ci <- apply(draws[,-1,drop=FALSE]/draws[,1], 2, quantile, c(.025,.975))
+  stopifnot(max(abs(ci[1,]-z$lower))<1e-7, max(abs(ci[2,]-z$upper))<1e-7)
+  stopifnot(max(abs(z$gain-observed)) < 1e-7, all(is.finite(z$lower)),
+            all(is.finite(z$upper)), all(z$lower<=z$upper))
+  data.frame(configuration=cfg, design=cv, panel=if (cfg=="A_case")
+    c("A","A","A","C","C") else c("B","B","B","D","D"),
+    contrast=c("OLS - GB","SAR - Boosted SAR","SEM - Boosted SEM",
+               "SAR gain - global gain","SEM gain - global gain"),
+    family=c(1,2,3,2,3),estimate=z$gain,lo95=z$lower,hi95=z$upper)
+}
+fig3_data <- do.call(rbind,lapply(configs3,function(cfg)
+  do.call(rbind,lapply(designs3,function(cv) extract3(cfg,cv)))))
+stopifnot(nrow(fig3_data)==30)
+
+# A/B form the main figure. C/D are exported as a separate supplementary table.
+# A common set of primitives keeps the typography identical in both files.
+font3 <- "Arial"
+ink3 <- "#142B3F"
+dark3 <- "#253644"
+soft3 <- "#465D70"
+line3 <- "#CDD7DD"
+pal3 <- c("#536679", "#00766F", "#AA481B")
+design_label3 <- c("Random county","State holdout","Spatial block")
+model3 <- c("OLS","SAR","SEM")
+boost3 <- c("GB","Boosted SAR","Boosted SEM")
+U3 <- function(x) unit(x,"inches")
+Y3 <- function(y) unit(1,"npc")-U3(y)
+tx3 <- function(x,y,txt,pt=8.6,b=FALSE,c=dark3,j="left") {
+  grid.text(txt,U3(x),Y3(y),just=j,
+    gp=gpar(fontfamily=font3,fontsize=pt,col=c,fontface=if(b)"bold" else "plain"))
+}
+ln3 <- function(x,y,x2,y2,c=line3,lwd=.7,lt=1) {
+  grid.segments(U3(x),Y3(y),U3(x2),Y3(y2),
+    gp=gpar(col=c,lwd=lwd,lty=lt,lineend="butt"))
+}
+num3 <- function(v, cfg) {
+  fmt <- if(cfg=="A_case") "%.1f" else "%.2f"
+  sub("^-","\u2212",sprintf(fmt,v))
+}
+ci3 <- function(d, cfg) paste0(num3(d$lo95,cfg)," to ",num3(d$hi95,cfg))
+# Figure 3: two aligned panels. Report exact values in the text or tables.
+draw_forest3 <- function() {
+  grid.newpage()
+  mark <- function(x,y,k) {
+    grid.points(U3(x),Y3(y),pch=c(16,15,18)[k],
+      size=unit(c(3.25,2.94,3.95)[k],"mm"),gp=gpar(col=pal3[k],fill=pal3[k]))
+  }
+  for (k in 1:3) {
+    x <- c(.60,2.50,4.88)[k]
+    mark(x,.17,k)
+    tx3(x+.127,.17,model3[k],9.0,TRUE,pal3[k])
+    grid.segments(U3(x+.49),Y3(.17),U3(x+.69),Y3(.17),
+      arrow=arrow(length=unit(1.1,"mm"),type="closed"),
+      gp=gpar(col=pal3[k],fill=pal3[k],lwd=1.05))
+    tx3(x+.78,.17,boost3[k],9.0,TRUE,pal3[k])
+  }
+  ln3(.06,.352,7.04,.352,line3,.85)
+  centers <- c(1.023,1.792,2.561)
+  for(i in 1:3) {
+    tx3(1.15,centers[i],design_label3[i],8.95,TRUE,ink3,"right")
+  }
+  for(id in 1:2) {
+    d <- fig3_data[fig3_data$panel==LETTERS[id],]
+    x0 <- c(1.29,4.30)[id]
+    x1 <- x0+2.71
+    limits <- if(id==1) c(-32.5,268.75) else c(-.52,4.30)
+    ticks <- if(id==1) seq(0,250,50) else 0:4
+    stopifnot(nrow(d)==9,min(d$lo95)>limits[1],max(d$hi95)<limits[2])
+    xx <- function(v) x0+(v-limits[1])/diff(limits)*(x1-x0)
+    tx3(x0,.55,LETTERS[id],11.4,TRUE,ink3)
+    tx3(x0+.228,.55,c("Reported case rate","Mortality rate")[id],10.25,TRUE,ink3)
+    for(t in ticks) {
+      ln3(xx(t),.718,xx(t),2.907,if(t==0) "#768895" else "#E3E9ED",
+          if(t==0) 1 else .6,if(t==0) 2 else 1)
+      tx3(xx(t),3.04,as.character(t),8.3,c=soft3,j="centre")
+    }
+    for(i in 1:3) {
+      z <- d[d$design==designs3[i],]
+      if (i>1) {
+        mid <- mean(centers[c(i-1,i)])
+        ln3(x0,mid,x1,mid,"#D8E0E5",.72)
+      }
+      for (k in 1:3) {
+        y <- centers[i]+(k-2)*.196
+        ln3(xx(z$lo95[k]),y,xx(z$hi95[k]),y,pal3[k],1.7)
+        mark(xx(z$estimate[k]),y,k)
+      }
+    }
+    ln3(x0,2.907,x1,2.907,"#8B9AA5",.78)
+  }
+  tx3(4.15,3.265,"MAE reduction per 100,000 population",9.1,c=dark3,j="centre")
+}
+
+draw_supp3 <- function() {
+  grid.newpage()
+  tx3(.075,.16,"Table S4.  Differences in boosting gains between spatial and global models",11,TRUE,ink3)
+  tx3(.075,.421,"County-level COVID-19 outcomes under random county, state holdout and spatial block cross-validation",9,c=soft3)
+  ln3(.07,.586,7.03,.586,ink3,1.15)
+  tx3(.075,.837,"Validation",8.6,TRUE,ink3)
+  tx3(1.52,.837,"Spatial model",8.6,TRUE,ink3)
+  tx3(3.52,.727,"MAE reduction",8.6,TRUE,ink3,"centre")
+  ln3(2.68,.835,4.39,.835)
+  tx3(3.31,.959,"Global",8.35,TRUE,ink3,"right")
+  tx3(4.27,.959,"Spatial",8.35,TRUE,ink3,"right")
+  tx3(5.36,.837,"Difference",8.6,TRUE,ink3,"right")
+  tx3(6.27,.837,"95% CI for difference",8.6,TRUE,ink3,"centre")
+  ln3(.07,1.085,7.03,1.085,ink3,.85)
+  for(id in 1:2) {
+    cfg <- configs3[id]
+    y0 <- 1.252+(id-1)*1.965
+    tx3(.075,y0,c("Reported case rate","Mortality rate")[id],9.6,TRUE,ink3)
+    tx3(7.02,y0,c("Cases per 100,000","Deaths per 100,000")[id],8.4,c=soft3,j="right")
+    ln3(.07,y0+.135,7.03,y0+.135)
+    for(i in 1:3) {
+      z <- fig3_data[fig3_data$configuration==cfg & fig3_data$design==designs3[i],]
+      y <- y0+.285+(i-1)*.55
+      tx3(.075,y+.113,design_label3[i],8.6,TRUE,ink3)
+      if(i>1) ln3(.07,y-.162,7.03,y-.162)
+      for(k in 2:3) {
+        a <- y+(k-2)*.226
+        stopifnot(abs(z$estimate[k]-z$estimate[1]-z$estimate[k+2])<1e-7)
+        tx3(1.52,a,model3[k],8.7)
+        tx3(3.31,a,num3(z$estimate[1],cfg),8.7,j="right")
+        tx3(4.27,a,num3(z$estimate[k],cfg),8.7,j="right")
+        tx3(5.36,a,num3(z$estimate[k+2],cfg),8.8,TRUE,ink3,"right")
+        tx3(7.02,a,ci3(z[k+2,],cfg),8.7,j="right")
+      }
+    }
+    ln3(.07,y0+1.785,7.03,y0+1.785,ink3,.85)
+  }
+  notes <- c(
+    "MAE reduction equals the mean absolute error of the classical model minus that of its boosted counterpart. The global",
+    "comparison pairs ordinary least squares with gradient boosting. Spatial comparisons pair the spatial lag (SAR) and",
+    "spatial error (SEM) models with their respective boosted versions.",
+    "The difference is the spatial reduction minus the global reduction, calculated before rounding. A positive value",
+    "indicates a larger reduction with spatial boosting. All estimates give equal weight to each of the 3,106 counties.",
+    "Pointwise 95% confidence intervals (CIs) use 1,999 paired bootstrap resamples of 48 states. Predictions from five-fold",
+    "cross-validation were held fixed. Each resample used the same states for all models.")
+  for(i in seq_along(notes)) tx3(.075,5.19+(i-1)*.152+.064*sum(i>c(3,5)),notes[i],8.1,c=soft3)
+}
+
+# Two vector PDFs with embedded fonts. No additional image files are saved.
+save_pdf3 <- function(path, height, draw) {
+  if (!capabilities("cairo")) stop("Cairo PDF support is required for embedded fonts.")
+  grDevices::cairo_pdf(path, width=7.1, height=height, family=font3, bg="white")
+  on.exit(grDevices::dev.off(), add=TRUE)
+  draw()
+  invisible(NULL)
+}
+save_pdf3(main3,3.42,draw_forest3)
+save_pdf3(supp3,6.4,draw_supp3)
+stopifnot(all(file.size(c(main3,supp3))>1000))
+if (isTRUE(getOption("knitr.in.progress"))) {
+  draw_forest3()
+} else {
+  cat("Figure 3:",main3,"\nSupplement:",supp3,"\n")
+  if (interactive() && .Platform$OS.type=="windows") {
+    shell.exec(normalizePath(main3))
+    shell.exec(normalizePath(supp3))
+  }
+}
+```

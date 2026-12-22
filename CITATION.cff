@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "Please cite the manuscript and the version of the replication materials used."
+title: "Boosted Spatial Regression for County-Level COVID-19 Case and Mortality Rates: Predictive Gains and the Role of Neighborhood Information"
+type: dataset
+authors:
+  - given-names: Yida
+    family-names: Bao
+  - given-names: Tran Duc
+    family-names: Le
+  - given-names: Masuzyo
+    family-names: Mwanza
+  - given-names: Philippe
+    family-names: Gaillard
+  - given-names: Yongli
+    family-names: Zhao
+  - given-names: Tao
+    family-names: Jiang
+  - given-names: Yao
+    family-names: Wei
+  - given-names: Hoang Phuc
+    family-names: Ha
+  - given-names: Zheran
+    family-names: Wang

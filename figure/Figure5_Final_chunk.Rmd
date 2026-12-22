@@ -1,0 +1,194 @@
+```{r figure-05-decomposition, echo=FALSE, message=FALSE, error=FALSE, fig.width=7.1, fig.height=4.04, dpi=200, out.width="100%", fig.align="center", cache=FALSE}
+# Figure 5. Decomposition of predictive gains relative to nonspatial gradient boosting.
+# Bars show the reduction in mean absolute error (MAE) from nonspatial gradient
+# boosting (GB) to a reference prediction and the additional change when local
+# neighbor information is used. Reference predictions retain the fitted model.
+# For SAR, the training mean of the log-transformed rate replaces the local mean.
+# For SEM, the local residual correction is set to zero. Components with the
+# same sign are stacked. Diamonds show their signed sum. Positive values denote
+# lower MAE. Both panels show the primary analysis, with equal county weights.
+# Paste after Figure 4. To override file discovery, set step3_file in setup
+# to the full path to benchmark_comparison.csv or spatial_interpretation.rds.
+library(grid)
+src5 <- get0("step3_file", ifnotfound=NA_character_)
+if (!isTRUE(file.exists(src5))) {
+  roots5 <- unique(c(get0("root_sp4",ifnotfound=NULL),get0("project_dir",ifnotfound=NULL),
+                     get0("root3",ifnotfound=NULL), getwd(),
+                     "C:/Users/baoy/OneDrive - University of Wisconsin-Stout/Desktop/project123/covid/paper 3 death rate"))
+  dirs5 <- c(file.path(roots5,"spatial_interpretation"), roots5)
+  paths5 <- c(file.path(dirs5,"benchmark_comparison.csv"), file.path(dirs5,"spatial_interpretation.rds"))
+  src5 <- paths5[file.exists(paths5)][1]
+}
+if (!isTRUE(file.exists(src5))) {
+  if(interactive()) src5 <- file.choose() else stop("Set step3_file in the setup chunk.")
+}
+all5 <- if (grepl("[.]rds$",src5,ignore.case=TRUE)) readRDS(src5)$benchmark_comparison else
+  read.csv(src5,stringsAsFactors=FALSE)
+data5 <- subset(all5, benchmark=="GB" & estimator=="CFE")
+cfg5 <- c("A_case","B_death")
+cv5 <- c("County","State","Block")
+models5 <- c("SAR","SEM")
+stopifnot(nrow(data5)==12L, all(table(data5$configuration,data5$structure,data5$design)==1L),
+  setequal(cfg5,data5$configuration),setequal(cv5,data5$design),setequal(models5,data5$structure),
+  max(abs(with(data5,benchmark_MAE-full_MAE-net_gain)))<1e-6,
+  max(abs(with(data5,ref_gain+neighbor_gain-net_gain)))<1e-6)
+root5 <- dirname(src5)
+if (basename(root5)=="spatial_interpretation") root5 <- dirname(root5)
+dir5 <- file.path(root5,"manuscript_figures")
+dir.create(dir5,recursive=TRUE,showWarnings=FALSE)
+pdf5 <- file.path(dir5,"Figure5_Predictive_Gains.pdf")
+sup5 <- file.path(dir5,"TableS6_Predictive_Gains.pdf")
+sens5 <- subset(all5, benchmark=="GB" & estimator=="ML")
+stopifnot(nrow(sens5)==12L, setequal(cfg5,sens5$configuration),
+          setequal(cv5,sens5$design), setequal(models5,sens5$structure),
+          all(table(sens5$configuration,sens5$structure,sens5$design)==1L),
+          max(abs(with(sens5,benchmark_MAE-full_MAE-net_gain)))<1e-6,
+          max(abs(with(sens5,ref_gain+neighbor_gain-net_gain)))<1e-6)
+pick5 <- function(o,j,m,sens=FALSE) {
+  z <- if (sens) sens5 else data5
+  z[z$configuration==cfg5[o] & z$design==cv5[j] & z$structure==models5[m],]
+}
+design5 <- c("Random county","State holdout","Spatial block")
+out5 <- c("Reported case rate","Mortality rate")
+font5 <- "Arial"
+ink5 <- "#162F46"
+grey5 <- "#445C6E"
+grid5 <- "#DCE4E9"
+ref5 <- "#98ADC6"
+gain5 <- "#007F7B"
+loss5 <- "#C45726"
+X5 <- function(x) unit(x,"inches")
+Y5 <- function(y) unit(1,"npc")-X5(y)
+txt5 <- function(x,y,s,size=8.6,bold=FALSE,color=ink5,just="left")
+  grid.text(s,X5(x),Y5(y),just=just,gp=gpar(fontfamily=font5,fontsize=size,
+            fontface=if(bold)"bold" else "plain",col=color))
+seg5 <- function(x,y,x2,y2,col=grid5,lw=.65)
+  grid.segments(X5(x),Y5(y),X5(x2),Y5(y2),gp=gpar(col=col,lwd=lw,lineend="butt"))
+rect5 <- function(l,r,y,h,col)
+  grid.rect(X5((l+r)/2),Y5(y),X5(abs(r-l)),X5(h),gp=gpar(fill=col,col=NA))
+mark5 <- function(x,y) {
+  grid.polygon(X5(x+c(-.048,0,.048,0)),Y5(y+c(0,-.063,0,.063)),
+    gp=gpar(fill=ink5,col="white",lwd=1.13,linejoin="mitre"))
+}
+save5 <- function(file,h,draw) {
+  grDevices::cairo_pdf(file,width=7.1,height=h,family=font5,bg="white",onefile=TRUE)
+  on.exit(grDevices::dev.off(),add=TRUE)
+  draw()
+  invisible(NULL)
+}
+
+# Stack components of like sign. Opposite signs extend away from zero.
+# A diamond always marks the algebraic sum, never an additional gain.
+draw5 <- function() {
+  grid.newpage()
+  for(i in 1:4) {
+    x <- c(.19,2.06,3.88,5.64)[i]
+    if(i<4) rect5(x-.068,x+.068,.15,.103,c(ref5,gain5,loss5)[i]) else mark5(x,.15)
+    txt5(x+.108,.15,c("Reference vs GB","Neighbor gain","Neighbor loss","Net gain vs GB")[i],8.55,TRUE)
+  }
+  seg5(.06,.31,7.04,.31)
+  for(o in 1:2) {
+    left <- c(1.35,4.36)[o]
+    w <- 2.63
+    ticks <- if(o==1) c(-100,0,100,200) else -1:3
+    lim <- if(o==1) c(-110,230) else c(-1.15,3.15)
+    xx <- function(v) left+w*(v-lim[1])/diff(lim)
+    txt5(left,.514,LETTERS[o],11.35,TRUE)
+    txt5(left+.212,.514,out5[o],10.4,TRUE)
+    for(v in ticks) {
+      seg5(xx(v),.72,xx(v),3.52,if(v==0)"#8295A3" else "#DDE5EB",if(v==0).95 else .6)
+      txt5(xx(v),3.65,sub("^-","\u2212",as.character(v)),8.2,FALSE,grey5,"centre")
+    }
+    txt5(left+w/2,3.888,c("MAE reduction (cases per 100,000)","MAE reduction (deaths per 100,000)")[o],
+         8.7,FALSE,ink5,"centre")
+    for(j in 1:3) {
+      y0 <- .79+.98*(j-1)
+      if(o==1) {
+        if(j>1) seg5(.065,y0-.175,7.035,y0-.175,"#D6DFE5",.72)
+        txt5(.065,y0,design5[j],8.95,TRUE)
+      }
+      for(m in 1:2) {
+        y <- y0+c(.265,.573)[m]
+        if(o==1) txt5(.103,y,paste("Boosted",models5[m]),8.25,FALSE,grey5)
+        a <- pick5(o,j,m)
+        r <- a$ref_gain
+        b <- a$neighbor_gain
+        n <- a$net_gain
+        start <- if(r*b>0) r else 0
+        stopifnot(min(r,start+b,n)>=lim[1], max(r,start+b,n)<=lim[2])
+        rect5(xx(0),xx(r),y,.167,ref5)
+        rect5(xx(start),xx(start+b),y,.167,if(b>=0) gain5 else loss5)
+        if(r*b>0) seg5(xx(r),y-.0835,xx(r),y+.0835,"white",.95)
+        seg5(xx(0),y-.105,xx(0),y+.105,"#778D9F",.86)
+        mark5(xx(n),y)
+      }
+    }
+  }
+}
+
+# Supplementary Table S6. Two estimates per matched outcome/design/model.
+# MAE_ref = MAE_GB - reference gain, evaluated without intermediate rounding.
+table5 <- function() {
+  grid.newpage()
+  txt5(.08,.17,"Table S6. Decomposition of predictive gains relative to gradient boosting",10.85,TRUE)
+  txt5(.08,.425,"Mean absolute error (MAE) and paired differences per 100,000 population",8.95,FALSE,grey5)
+  x <- c(2.90,3.72,4.50,5.35,6.21,7.005)
+  for(o in 1:2) {
+    top <- .745+(o-1)*3.34
+    txt5(.08,top,paste0(LETTERS[o],".  ",out5[o]),9.85,TRUE)
+    txt5(7.005,top,c("Cases per 100,000","Deaths per 100,000")[o],8.7,FALSE,grey5,"right")
+    seg5(.07,top+.142,7.03,top+.142,ink5,1)
+    txt5(3.415,top+.282,"MAE",8.7,TRUE,ink5,"centre")
+    txt5(5.989,top+.282,"MAE reduction",8.7,TRUE,ink5,"centre")
+    seg5(2.288,top+.41,4.536,top+.41)
+    seg5(4.678,top+.41,7.024,top+.41)
+    txt5(.08,top+.54,"Validation",8.35,TRUE)
+    txt5(1.35,top+.54,"Model",8.35,TRUE)
+    for(k in 1:6) txt5(x[k],top+.54,c("GB","Reference","Full","Reference","Neighbors","Net")[k],
+                        8.12,TRUE,ink5,"right")
+    seg5(.07,top+.67,7.03,top+.67,ink5,.8)
+    for(l in 1:2) {
+      t <- top+.825+(l-1)*1.218
+      txt5(.08,t,c("Primary analysis (closed-form estimation)","Sensitivity analysis (maximum likelihood)")[l],
+           8.35,TRUE,grey5)
+      for(j in 1:3) {
+        if(j>1) seg5(.07,t+.106+(j-1)*.331,7.03,t+.106+(j-1)*.331,grid5,.55)
+        for(m in 1:2) {
+          y <- t+.197+(j-1)*.331+(m-1)*.152
+          if(m==1) txt5(.08,y+.076,design5[j],8.15,TRUE)
+          txt5(1.35,y,paste("Boosted",models5[m]),8.1)
+          a <- pick5(o,j,m,l==2)
+          v <- with(a,c(benchmark_MAE,benchmark_MAE-ref_gain,full_MAE,ref_gain,neighbor_gain,net_gain))
+          for(k in 1:6) {
+            fmt <- if(o==1) "%.2f" else "%.3f"
+            if(k>3) fmt <- sub("%","%+",fmt,fixed=TRUE)
+            lab <- sub("^-","\u2212",sprintf(fmt,v[k]))
+            txt5(x[k],y,lab,8.2,k==6,ink5,"right")
+          }
+        }
+      }
+      seg5(.07,t+1.097,7.03,t+1.097,if(l==2) ink5 else grid5,.82)
+    }
+  }
+  notes <- c(
+    "GB denotes nonspatial gradient boosting. Each MAE pools held-out predictions across five folds with equal county weights.",
+    "Reference predictions retain the fitted spatial model. For SAR, the training mean of log(1 + rate) replaces the local",
+    "neighbor mean. For SEM, the local residual correction is set to zero. Full predictions use observed training neighbors.",
+    "Reference reduction = GB MAE minus reference MAE. Neighbor reduction = reference MAE minus full MAE.",
+    "Net reduction = GB MAE minus full MAE. Positive values indicate smaller errors. Rounding can affect displayed sums.")
+  for(i in seq_along(notes)) txt5(.08,7.425+.153*(i-1),notes[i],8.06,FALSE,grey5)
+}
+
+save5(pdf5,4.04,draw5)
+save5(sup5,8.23,table5)
+stopifnot(all(file.size(c(pdf5,sup5))>1000))
+if (isTRUE(getOption("knitr.in.progress"))) {
+  draw5()
+} else {
+  message(normalizePath(pdf5),"\n",normalizePath(sup5))
+  if (interactive() && .Platform$OS.type=="windows") {
+    shell.exec(normalizePath(pdf5))
+    shell.exec(normalizePath(sup5))
+  }
+}
+```

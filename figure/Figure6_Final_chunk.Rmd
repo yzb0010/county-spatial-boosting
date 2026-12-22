@@ -1,0 +1,189 @@
+```{r figure-06-county-gains, echo=FALSE, message=FALSE, error=FALSE, fig.width=7.1, fig.height=6.55, dpi=210, fig.align="center", out.width="100%", cache=FALSE}
+# Paste after Figure 5. Two vector PDFs, with only the main figure shown inline.
+# Optional override in setup: step6_map_file <- "C:/.../county_improvement_map.csv"
+# or set it to spatial_interpretation.rds. The Figure 2 boundary cache is reused.
+#
+# Figure 6. Geographic variation in the predictive value of neighboring information.
+# Each county is colored by its absolute prediction error under the reference
+# prediction minus that under the full prediction in spatial block cross-validation.
+# Teal indicates lower error after using local information, orange higher error.
+# The fitted model is held fixed. In the SAR reference, the training mean of
+# log(1 + rate) replaces the local mean. In SEM, the residual adjustment is zero.
+# Color intensity uses a symmetric inverse hyperbolic sine scale. Labels are
+# in original rate units. Gray marks Washington, DC and Lexington city, Virginia.
+# Boundaries: US Census Bureau, 2020 cartographic boundary files, 1:5,000,000.
+library(grid)
+library(sf)
+local({
+  # Data and output location. No models are refitted.
+  readvar <- function(n) get0(n, ifnotfound=NULL, inherits=TRUE)
+  prev <- c(readvar("src5"), readvar("step3_file"))
+  roots <- unique(c(readvar("root5"),readvar("project_dir"),readvar("root_sp4"),
+                    getwd(), "C:/Users/baoy/OneDrive - University of Wisconsin-Stout/Desktop/project123/covid/paper 3 death rate"))
+  dirs <- unique(c(if(length(prev)) dirname(prev),file.path(roots,"spatial_interpretation"),roots))
+  fn <- c("county_improvement_map.csv","spatial_interpretation.rds")
+  src <- readvar("step6_map_file")
+  if(!length(src)) {
+    opts <- c(prev[basename(as.character(prev)) %in% fn], as.vector(outer(fn,dirs,function(f,d) file.path(d,f))))
+    src <- opts[file.exists(opts)][1L]
+  }
+  if(!isTRUE(file.exists(src))) {
+    if(interactive()) src <- file.choose() else stop("Set step6_map_file to the Step 3 map CSV or RDS.")
+  }
+  root <- dirname(src)
+  if(basename(root)=="spatial_interpretation") root <- dirname(root)
+  out <- file.path(root,"manuscript_figures")
+  dir.create(out,recursive=TRUE,showWarnings=FALSE)
+  main <- file.path(out,"Figure6_Geographic_Gains.pdf")
+  supp <- file.path(out,"Figure6_Supplementary_Maps.pdf")
+  dat <- if(grepl("[.]rds$",src,ignore.case=TRUE)) readRDS(src)$county_improvement_map else
+    read.csv(src,stringsAsFactors=FALSE,colClasses=c(FIPS="character"))
+  configs <- c("A_case","B_death")
+  designs <- c("Block","County","State")
+  fields <- c("SAR_gain","SEM_gain","SAR_adjustment","SEM_adjustment")
+  stopifnot(all(c("estimator","design","configuration","FIPS","fold",fields) %in% names(dat)))
+  dat <- dat[dat$estimator=="CFE" & dat$configuration %in% configs & dat$design %in% designs,]
+  dat$id <- sprintf("%05d",as.integer(as.character(dat$FIPS)))
+  ids <- unique(dat$id)
+  stopifnot(length(ids)==3106L,all(grepl("^[0-9]{5}$",ids)),nrow(dat)==6L*length(ids),
+            !anyDuplicated(dat[c("configuration","design","id")]),
+            all(is.finite(as.matrix(dat[fields]))))
+  for(k in fields[1:2]) stopifnot(all(abs(dat[[k]]) <= abs(dat[[sub("gain","adjustment",k)]])+1e-6))
+
+  # Identical projection and boundary vintage to Figure 2.
+  load_geo <- function(type) {
+    nm <- paste0("cb_2020_us_",type,"_5m")
+    folders <- unique(c(file.path(out,"Census2020_5m"),
+      file.path(c(readvar("output_dir"),readvar("dir5")),"Census2020_5m"),
+      file.path(roots,"manuscript_figures","Census2020_5m"),roots))
+    files <- file.path(folders,paste0(nm,".shp"))
+    path <- files[file.exists(files)][1L]
+    if(is.na(path)) {
+      dir.create(folders[1],recursive=TRUE,showWarnings=FALSE)
+      z <- tempfile(fileext=".zip")
+      on.exit(unlink(z),add=TRUE)
+      url <- paste0("https://www2.census.gov/geo/tiger/GENZ2020/shp/",nm,".zip")
+      download.file(url,z,mode="wb",quiet=TRUE)
+      unzip(z,exdir=folders[1])
+      path <- files[1]
+    }
+    a <- sf::st_read(path,quiet=TRUE)
+    a <- a[a$STATEFP %in% c(unique(substr(ids,1,2)),"11"),"GEOID",drop=FALSE]
+    sf::st_transform(a,5070)
+  }
+  counties <- load_geo("county")
+  states <- load_geo("state")
+  stopifnot(!anyDuplicated(counties$GEOID),all(ids %in% counties$GEOID),
+            setequal(setdiff(counties$GEOID,ids),c("11001","51678")))
+  bb <- unname(sf::st_bbox(counties))
+  W <- 3.36
+  H <- W*(bb[4]-bb[2])/(bb[3]-bb[1])
+  paths <- function(a) {
+    p <- sf::st_coordinates(sf::st_cast(sf::st_geometry(a),"MULTIPOLYGON"))
+    stopifnot(identical(as.integer(unique(p[,"L3"])),seq_len(nrow(a))))
+    list(x=(p[,1]-bb[1])*W/(bb[3]-bb[1]),y=(bb[4]-p[,2])*W/(bb[3]-bb[1]),
+         ring=cumsum(c(1L,rowSums(abs(apply(p[,3:5],2,diff)))>0)),
+         id=as.integer(p[,"L3"]))
+  }
+  cg <- paths(counties)
+  sg <- paths(states)
+  maps <- function(design,o) {
+    z <- dat[dat$configuration==configs[o] & dat$design==design,]
+    idx <- match(counties$GEOID,z$id)
+    stopifnot(nrow(z)==3106L,sum(!is.na(idx))==3106L,setequal(z$fold,1:5))
+    z[idx,]
+  }
+
+  # Edit the palette or legend breaks here. Identical scales by outcome on all pages.
+  font <- "Arial"
+  ink <- "#162F46"
+  muted <- "#425B6C"
+  missing <- "#868B94"
+  ramps <- list(gain=c("#913618","#CD6336","#F0AC7D","#F9F7F1","#84C9BD","#128681","#004F55"),
+                adjustment=c("#493466","#8668A4","#C0ADD1","#F9F7F1","#F2CD76","#CD8720","#854506"))
+  breaks <- list(c(-3500,-1000,-250,-50,0,50,250,1000,3500),
+                 c(-220,-50,-10,-2,0,2,10,50,220))
+  scale_value <- function(v,o) {
+    unit0 <- c(50,2)[o]
+    asinh(v/unit0)/asinh(max(breaks[[o]])/unit0)
+  }
+  u <- function(x) unit(x,"inches")
+  top <- function(y) unit(1,"npc")-u(y)
+  label <- function(x,y,s,size=8.4,bold=FALSE,col=ink,just="left") {
+    grid.text(s,u(x),top(y),just=just,gp=gpar(fontfamily=font,fontsize=size,
+      fontface=if(bold)"bold" else "plain",col=col))
+  }
+  rule <- function(x,y,x2,y2,col="#CBD6DC",lw=.65)
+    grid.segments(u(x),top(y),u(x2),top(y2),gp=gpar(col=col,lwd=lw,lineend="butt"))
+  shape <- function(p,x,y,fill,border,lw)
+    grid.path(u(x+p$x),top(y+p$y),id=p$ring,pathId=p$id,rule="evenodd",
+              gp=gpar(fill=fill,col=border,lwd=lw,linejoin="round",lineend="round"))
+  key <- function(o,y,pal,kind) {
+    x <- seq(1.25,5.85,length.out=length(pal)+1L)
+    grid.rect(u((x[-1]+x[-length(x)])/2),top(y),u(diff(x)[1]+.002),u(.104),
+              gp=gpar(fill=pal,col=NA))
+    v <- breaks[[o]]
+    tick <- 3.55+2.30*scale_value(v,o)
+    rule(tick,y+.052,tick,y+.085,muted,.65)
+    label(tick,y+.164,sub("^-","\u2212",format(v,big.mark=",",trim=TRUE)),7.68,FALSE,ink,"centre")
+    label(3.55,y+.331,c("Cases per 100,000","Deaths per 100,000")[o],8.45,FALSE,muted,"centre")
+    sides <- if(kind=="gain") c("Higher error","Lower error") else c("Downward","Upward")
+    label(1.10,y,sides[1],8.2,TRUE,pal[1],"right")
+    label(6.00,y,sides[2],8.2,TRUE,pal[length(pal)])
+  }
+  draw <- function(design="Block",kind="gain") {
+    grid.newpage()
+    pal <- grDevices::colorRampPalette(ramps[[kind]],space="Lab")(601)
+    title <- if(kind=="gain") "County-level prediction gains from neighboring information" else "Change in predicted rate"
+    cv <- switch(design,Block="Spatial block CV",County="Random county CV",State="State holdout CV")
+    label(.078,.16,title,10.55,TRUE)
+    label(5.62,.16,cv,8.65,TRUE,muted,"right")
+    grid.rect(u(5.895),top(.16),u(.094),u(.094),gp=gpar(fill=missing,col=NA))
+    label(6.00,.16,"Not analyzed",8.12,FALSE,muted)
+    rule(.065,.318,7.035,.318)
+    for(o in 1:2) {
+      y <- .494+(o-1)*3.058
+      z <- maps(design,o)
+      for(m in 1:2) {
+        x <- c(.076,3.663)[m]
+        model <- c("SAR","SEM")[m]
+        label(x,y,LETTERS[2*(o-1)+m],11.15,TRUE)
+        label(x+.208,y,paste("Boosted",model),9.48,TRUE)
+        label(x+W,y,c("Reported case rate","Mortality rate")[o],8.6,FALSE,muted,"right")
+        v <- z[[paste0(model,"_",kind)]]
+        if(max(abs(v),na.rm=TRUE)>max(breaks[[o]])) stop("Extend legend breaks to cover these data.")
+        cols <- pal[301L+round(300*scale_value(v,o))]
+        cols[is.na(v)] <- missing
+        shape(cg,x,y+.16,cols,cols,.28)
+        shape(sg,x,y+.16,NA,"#304356A0",.38)
+      }
+      key(o,y+.16+H+.17,pal,kind)
+      if(o==1) rule(.065,3.37,7.035,3.37)
+    }
+  }
+  save_pdf <- function(file,fn) {
+    if(!capabilities("cairo")) stop("Cairo PDF support is required.")
+    grDevices::cairo_pdf(file,width=7.1,height=6.55,family=font,bg="white",onefile=TRUE)
+    on.exit(grDevices::dev.off(),add=TRUE)
+    fn()
+    invisible(NULL)
+  }
+  save_pdf(main,function() draw())
+  # Supplement p.1: full minus reference prediction, not an error difference.
+  # pp.2-3: the same error reduction as Figure 6 under alternative splits.
+  save_pdf(supp,function() {
+    draw("Block","adjustment")
+    draw("County","gain")
+    draw("State","gain")
+  })
+  stopifnot(all(file.size(c(main,supp))>1000))
+  if(isTRUE(getOption("knitr.in.progress"))) draw() else {
+    message(normalizePath(main),"\n",normalizePath(supp))
+    if(interactive() && .Platform$OS.type=="windows") {
+      shell.exec(normalizePath(main))
+      shell.exec(normalizePath(supp))
+    }
+  }
+  invisible(NULL)
+})
+```
